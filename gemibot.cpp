@@ -666,7 +666,7 @@ return false;
     }
     if (parsed.value("status", "") == "requires_action") {
         interaction_id.clear();
-        out_error = "Gemini returned status requires_action without text output (thread reset; try rephrasing without requesting Google Search/tools)";
+        out_error = "Gemini returned status requires_action without text output (thread reset; try rephrasing question)";
         return false;
     }
 out_error = "Unexpected response format (HTTP " + std::to_string(http_code) + "): " + response_buffer.substr(0, 300);
