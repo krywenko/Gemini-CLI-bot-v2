@@ -88,3 +88,4 @@ exit
 sudo umount /srv/chroot/ubuntu/{dev,proc,sys,run}
 
 ```
+other related files are found on Gemini-CLI-Bot
