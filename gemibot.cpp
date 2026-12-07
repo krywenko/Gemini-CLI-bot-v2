@@ -457,6 +457,7 @@ bool queryLlamaServer(CURL* curl,
                       std::string& out_error) {
     out_reply.clear();
     out_error.clear();
+    curl_easy_reset(curl);
 
     if (interaction_id.empty()) {
         static std::atomic<long> local_seq{0};
@@ -490,7 +491,7 @@ bool queryLlamaServer(CURL* curl,
         {"stream", false}
     };
 
-    std::string json_payload = request_body.dump();
+    std::string json_payload = request_body.dump(-1, ' ', false, Json::error_handler_t::replace);
     std::string response_buffer;
     long http_code = 0;
 
@@ -554,6 +555,9 @@ std::string& out_reply,
 std::string& out_error) {
 out_reply.clear();
 out_error.clear();
+    curl_easy_reset(curl);
+    if ((cfg.backend == "local" || cfg.backend == "offline" || cfg.backend == "llama") && !interaction_id.empty() && interaction_id.rfind("local_", 0) != 0) interaction_id.clear();
+    if (cfg.backend == "gemini" && interaction_id.rfind("local_", 0) == 0) interaction_id.clear();
     if (cfg.backend == "local" || cfg.backend == "offline" || cfg.backend == "llama") {
         return queryLlamaServer(curl, cfg, prompt, persistent_memory, interaction_id, out_reply, out_error);
     }
@@ -572,7 +576,7 @@ request_body["system_instruction"] = cfg.system_instruction;
 if (!interaction_id.empty()) {
 request_body["previous_interaction_id"] = interaction_id;
 }
-std::string json_payload = request_body.dump();
+std::string json_payload = request_body.dump(-1, ' ', false, Json::error_handler_t::replace);
 std::string response_buffer;
 long http_code = 0;
 long retry_after_sec = 0;
@@ -624,19 +628,48 @@ out_error = "API Error (HTTP " + std::to_string(http_code) + "): " +
 parsed["error"].value("message", "Unknown API error");
 return false;
 }
-if (parsed.contains("steps") && !parsed["steps"].empty()) {
-interaction_id = parsed.value("id", "");
-const auto& last_step = parsed["steps"].back();
-if (last_step.contains("content")) {
-for (const auto& block : last_step["content"]) {
-if (block.value("type", "") == "text" && block.contains("text")) {
-out_reply += block.value("text", "");
-}
-}
-return true;
-}
-}
-out_error = "Unexpected response format (HTTP " + std::to_string(http_code) + ")";
+    if (parsed.contains("outputs") && parsed["outputs"].is_array() && !parsed["outputs"].empty()) {
+        std::string next_id = parsed.value("id", interaction_id);
+        for (const auto& block : parsed["outputs"]) {
+            if (block.value("type", "") == "text" && block.contains("text") && block["text"].is_string()) {
+                out_reply += block.value("text", "");
+            } else if (block.contains("content") && block["content"].is_array()) {
+                for (const auto& sub : block["content"]) {
+                    if (sub.value("type", "") == "text" && sub.contains("text") && sub["text"].is_string()) {
+                        out_reply += sub.value("text", "");
+                    }
+                }
+            }
+        }
+        if (!out_reply.empty()) {
+            interaction_id = next_id;
+            return true;
+        }
+        if (parsed.value("status", "") == "requires_action") {
+            out_error = "Gemini interaction entered 'requires_action' without text output (thread reset; please retry your question)";
+            interaction_id.clear();
+            return false;
+        }
+    }
+    if (parsed.contains("steps") && parsed["steps"].is_array() && !parsed["steps"].empty()) {
+        interaction_id = parsed.value("id", interaction_id);
+        for (auto it = parsed["steps"].rbegin(); it != parsed["steps"].rend(); ++it) {
+            if (it->contains("content") && (*it)["content"].is_array()) {
+                for (const auto& block : (*it)["content"]) {
+                    if (block.value("type", "") == "text" && block.contains("text")) {
+                        out_reply += block.value("text", "");
+                    }
+                }
+                if (!out_reply.empty()) return true;
+            }
+        }
+    }
+    if (parsed.value("status", "") == "requires_action") {
+        interaction_id.clear();
+        out_error = "Gemini returned status requires_action without text output (thread reset; try rephrasing without requesting Google Search/tools)";
+        return false;
+    }
+out_error = "Unexpected response format (HTTP " + std::to_string(http_code) + "): " + response_buffer.substr(0, 300);
 return false;
 }
 bool summarizeAndSaveThread(CURL* curl,
@@ -779,7 +812,7 @@ int runServer(CURL* curl, struct curl_slist* headers, const Config& cfg) {
     }
 
     auto sendToFd = [&](int fd, const Json& msg) {
-        sendAll(fd, msg.dump() + "\n");
+        sendAll(fd, msg.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
     };
 
     std::mutex jobs_mtx;
@@ -1411,7 +1444,11 @@ local_mem = persistent_memory;
 long exec_steps = 0;
 while (true) {
 std::string reply, err;
-if (!queryGemini(thread_curl, headers, cfg, current_prompt, local_mem, local_id, reply, err)) {
+                    Config req_cfg = cfg;
+                    std::string req_backend = toLower(req.value("backend", ""));
+                    if (req_backend == "local" || req_backend == "offline" || req_backend == "llama") req_cfg.backend = "local";
+                    else if (req_backend == "gemini" || req_backend == "online") req_cfg.backend = "gemini";
+if (!queryGemini(thread_curl, headers, req_cfg, current_prompt, local_mem, local_id, reply, err)) {
 {
 std::unique_lock lock(state_mtx);
 if (is_private) private_interactions[toLower(user)] = local_id;
@@ -1576,6 +1613,7 @@ struct ClientUiState {
     std::atomic_bool running{true};
     bool private_mode = false;
     bool mute_streams = false;
+    std::string backend_mode = "gemini";
     bool tui_enabled = true;
     std::string user_id;
     std::string host_label;
@@ -1649,7 +1687,7 @@ void renderSplitScreen(ClientUiState& st, bool full_redraw = false) {
     std::string stream_tag = st.mute_streams ? "MUTED" : "ON";
     std::string scroll_tag = (st.scroll_offset > 0) ? (" | SCROLL +" + std::to_string(st.scroll_offset)) : "";
     std::string bar = " Gemibot [" + st.user_id + " @ " + st.host_label + "] | " + mode_tag +
-                      " | Streams:" + stream_tag + scroll_tag + " | PgUp/PgDn:Scroll | /help ";
+                      " | " + toLower(st.backend_mode) + " | Streams:" + stream_tag + scroll_tag + " | PgUp/PgDn:Scroll | /help ";
     if (static_cast<int>(bar.size()) > st.term_cols) {
         bar = bar.substr(0, static_cast<size_t>(st.term_cols));
     } else {
@@ -1856,6 +1894,7 @@ bool private_mode = false;
 bool silent_streams = false;
 bool no_tui = false;
     bool offline_flag = false;
+    bool online_flag = false;
 std::string override_host;
 int override_port = 0;
 std::string override_user;
@@ -1873,6 +1912,7 @@ if (arg == "--client-chat") chat_mode = true;
 else if (arg == "--silent") silent_streams = true;
 else if (arg == "--no-tui") no_tui = true;
         else if (arg == "--offline" || arg == "--local") offline_flag = true;
+        else if (arg == "--online" || arg == "--gemini") online_flag = true;
 else if (arg == "-i" || arg == "--chat") chat_mode = true;
 else if ((arg == "-u" || arg == "--user") && i + 1 < argc) override_user = argv[++i];
 else if (arg == "--host" && i + 1 < argc) override_host = argv[++i];
@@ -1902,6 +1942,7 @@ if (!override_host.empty()) cfg.host = override_host;
 if (override_port > 0) cfg.port = override_port;
 if (!override_user.empty()) cfg.user_id = override_user;
     if (offline_flag) cfg.backend = "local";
+    if (online_flag) cfg.backend = "gemini";
 if (mode == "client") {
 std::string conn_err;
 int sock = connectToServer(cfg.host, cfg.port, conn_err);
@@ -1910,10 +1951,11 @@ std::cerr << "Error: " << conn_err << "\n";
 return 1;
 }
 if (chat_mode) {
-sendAll(sock, Json{{"command", "register"}, {"user_id", cfg.user_id}}.dump() + "\n");
+sendAll(sock, Json{{"command", "register"}, {"user_id", cfg.user_id}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
 ClientUiState ui;
 ui.private_mode = private_mode;
 ui.mute_streams = silent_streams;
+            ui.backend_mode = cfg.backend;
 ui.user_id = cfg.user_id;
 ui.host_label = cfg.host + ":" + std::to_string(cfg.port);
 ui.tui_enabled = (!no_tui) && enableRawTuiMode();
@@ -1947,13 +1989,13 @@ continue;
 }
 if (lower_cmd == "/exit" || lower_cmd == "/quit") break;
             if (lower_cmd == "/offline" || lower_cmd == "/local") {
-                cfg.backend = "local";
-                appendUiMessage(ui, "[Switched to OFFLINE llama-server (" + cfg.local_url + ")]\n");
+                ui.backend_mode = "local";
+                appendUiMessage(ui, "[Switched to OFFLINE llama-server on server]\n");
                 continue;
             }
             if (lower_cmd == "/online" || lower_cmd == "/gemini") {
-                cfg.backend = "gemini";
-                appendUiMessage(ui, "[Switched to ONLINE Gemini (" + cfg.model + ")]\n");
+                ui.backend_mode = "gemini";
+                appendUiMessage(ui, "[Switched to ONLINE Gemini on server]\n");
                 continue;
             }
 if (lower_cmd == "/help") {
@@ -1963,28 +2005,28 @@ continue;
 }
                 if (lower_cmd == "/keywords" || lower_cmd.rfind("/keywords ", 0) == 0) {
                     std::string arg = (trimmed_line.size() > 9) ? trim(trimmed_line.substr(9)) : "";
-                    sendAll(sock, Json{{"command", "keywords"}, {"user_id", cfg.user_id}, {"text", arg}}.dump() + "\n");
+                    sendAll(sock, Json{{"command", "keywords"}, {"user_id", cfg.user_id}, {"text", arg}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
                     continue;
                 }
 if (lower_cmd == "/users" || lower_cmd == "/who") {
-sendAll(sock, Json{{"command", "users"}, {"user_id", cfg.user_id}}.dump() + "\n");
+sendAll(sock, Json{{"command", "users"}, {"user_id", cfg.user_id}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
 continue;
 }
 if (lower_cmd == "/memory") {
-sendAll(sock, Json{{"command", "memory"}, {"user_id", cfg.user_id}}.dump() + "\n");
+sendAll(sock, Json{{"command", "memory"}, {"user_id", cfg.user_id}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
 continue;
 }
 if (lower_cmd.rfind("/remember", 0) == 0) {
-sendAll(sock, Json{{"command", "remember"}, {"user_id", cfg.user_id}, {"text", trim(trimmed_line.substr(9))}}.dump() + "\n");
+sendAll(sock, Json{{"command", "remember"}, {"user_id", cfg.user_id}, {"text", trim(trimmed_line.substr(9))}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
 continue;
 }
 if (lower_cmd == "/stop" || lower_cmd.rfind("/stop ", 0) == 0) {
                     std::string arg = (trimmed_line.size() > 5) ? trim(trimmed_line.substr(5)) : "";
-                    sendAll(sock, Json{{"command", "stop"}, {"user_id", cfg.user_id}, {"text", arg}}.dump() + "\n");
+                    sendAll(sock, Json{{"command", "stop"}, {"user_id", cfg.user_id}, {"text", arg}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
                     continue;
                 }
                 if (lower_cmd.rfind("/exec", 0) == 0) {
-sendAll(sock, Json{{"command", "exec"}, {"user_id", cfg.user_id}, {"text", trim(trimmed_line.substr(5))}}.dump() + "\n");
+sendAll(sock, Json{{"command", "exec"}, {"user_id", cfg.user_id}, {"text", trim(trimmed_line.substr(5))}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
 continue;
 }
 if (lower_cmd == "/silent") {
@@ -2010,7 +2052,7 @@ if (ui.tui_enabled) {
 std::unique_lock lock(ui.io_mtx);
 ui.history.clear();
 }
-sendAll(sock, Json{{"command", "clear"}, {"user_id", cfg.user_id}, {"private", ui.private_mode}}.dump() + "\n");
+sendAll(sock, Json{{"command", "clear"}, {"user_id", cfg.user_id}, {"private", ui.private_mode}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n");
 continue;
 }
 {
@@ -2019,7 +2061,7 @@ if (ui.tui_enabled) {
 appendUiMessage(ui, "[" + cfg.user_id + "] > " + line + "\n");
 }
 }
-if (!sendAll(sock, Json{{"prompt", line}, {"user_id", cfg.user_id}, {"private", ui.private_mode}}.dump() + "\n")) break;
+if (!sendAll(sock, Json{{"prompt", line}, {"user_id", cfg.user_id}, {"private", ui.private_mode}, {"backend", ui.backend_mode}}.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n")) break;
 }
 ui.running = false;
 shutdown(sock, SHUT_RDWR);
@@ -2041,8 +2083,8 @@ else if (lower_cmd.rfind("/remember", 0) == 0) req = {{"command", "remember"}, {
 else if (lower_cmd == "/stop" || lower_cmd.rfind("/stop ", 0) == 0) req = {{"command", "stop"}, {"user_id", cfg.user_id}, {"text", (trimmed_prompt.size() > 5) ? trim(trimmed_prompt.substr(5)) : ""}};
         else if (lower_cmd.rfind("/exec", 0) == 0) req = {{"command", "exec"}, {"user_id", cfg.user_id}, {"text", trim(trimmed_prompt.substr(5))}};
 else if (lower_cmd == "/clear" || lower_cmd == "/reset") req = {{"command", "clear"}, {"user_id", cfg.user_id}, {"private", private_mode}};
-else req = {{"prompt", final_prompt}, {"user_id", cfg.user_id}, {"private", private_mode}};
-if (!sendAll(sock, req.dump() + "\n")) {
+else req = {{"prompt", final_prompt}, {"user_id", cfg.user_id}, {"private", private_mode}, {"backend", cfg.backend}};
+if (!sendAll(sock, req.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n")) {
 close(sock);
 std::cerr << "Error: Failed to send request to server\n";
 return 1;
@@ -2089,6 +2131,7 @@ std::string interaction_id;
 ClientUiState ui;
 ui.user_id = cfg.user_id;
 ui.host_label = cfg.model;
+        ui.backend_mode = cfg.backend;
 ui.tui_enabled = (!no_tui) && enableRawTuiMode();
 std::string welcome = "=== Gemibot Local Chat (" + cfg.model + ") ===\n"
 "Cmds: /memory, /remember, /exec, /clear, /help, /exit\n";
@@ -2120,11 +2163,15 @@ continue;
 if (lower_cmd == "/exit" || lower_cmd == "/quit") break;
             if (lower_cmd == "/offline" || lower_cmd == "/local") {
                 cfg.backend = "local";
+                ui.backend_mode = "local";
+                interaction_id.clear();
                 appendUiMessage(ui, "[Switched to OFFLINE llama-server (" + cfg.local_url + ")]\n");
                 continue;
             }
             if (lower_cmd == "/online" || lower_cmd == "/gemini") {
                 cfg.backend = "gemini";
+                ui.backend_mode = "gemini";
+                interaction_id.clear();
                 appendUiMessage(ui, "[Switched to ONLINE Gemini (" + cfg.model + ")]\n");
                 continue;
             }
@@ -2192,7 +2239,7 @@ break;
 std::string script_out, script_err;
 if (runSandboxedScript(cfg, ai_arg, script_out, script_err)) {
 appendUiMessage(ui, "[Exec Output]\n" + script_out + "\n");
-current_prompt = "Output of /exec " + ai_arg + ":\n" + script_out;
+current_prompt = "Output of /exec " + ai_arg + ":\n" + script_out + "\n\nSummarize this output concisely for the user. Do NOT run /exec again unless a different command is strictly needed.";
 continue;
 } else {
 appendUiMessage(ui, "Error: " + script_err + "\n");
