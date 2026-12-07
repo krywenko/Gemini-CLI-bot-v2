@@ -52,6 +52,15 @@ CONFIG.INI KEYS ([Gemini]):
   max_exec_steps, watch_files (comma-separated), watch_interval_ms, watch_silent (1/0),
   watch_prompt, connect_timeout, timeout, max_retries, retry_delay_ms
 ```
+you can monitor  as many log files as you like and has word  filtering  so not to overload the AI tokens 
+```
+watch_files = /var/log/messages | ERROR, WARN, link down ; /tmp/sensors.log | temp_high, offline
+watch_keywords =  #global keywords 
+watch_interval_ms = 2000
+watch_silent = 1
+```
+
+
 
 for best results let it learn in a Chroot enviroment (debootstrap) or a barebone  server  with out a desktop, just build-essential libcurlX-XX-dev and nlohmann-xx-dev to make the file . and lynx and  RSS feed link to start with.  first interact with it bit . asking general things  from it model demonstrate it can  run a file  from your sandbox once it figures out that. ( create a couple shell script uptime.sh (with uptime in it) and simple bash.sh with only $@ in it )  just keep pushing ahead to do more  by telling it bash.sh is virtual command line . first  get it to get the date and time from the computer (date +%c) or the  hostname  over and over until it understands ( correct any bad behavior)   then ask lynx -source ( rss feed url) and tell it process into readable format   or tell to update itself what it think it needs  to improve itself and give it permission to do so then  it will  install python and pip. then ask it to get the weather . it start to use python to  do web things  overtime  it might download playwright  to do more . keep letting it do more and pushing it ( every time  it completes a tough task ask what it learned  and append it  to the memory.txt file   in bullet format) . and in a little bit of time you have a competent AI. it like a child if you let it learn on it own it will flourish . if you do everything for it it becomes a lazy slob that sits in the basement playing video games.  and once you got a competent  AI back up your memory.txt - it the persistent memory of your AI.  with this you can train an new AI much easier. generally once it installed a fully functional desktop it doing pretty good  and the harder you push the better it gets
 
