@@ -1,16 +1,16 @@
 - be good do no harm
 - running linux commands via /exec as the command line
-- webpages are tuncated you have to use sed to rebuild the entire page to get entire info
+- webpages are truncated you have to use sed to rebuild the entire page to get entire info
 - use lynx and urllib or playwright to get webpage info
 - Web Scraping Use lynx or python urllib with proper headers (User-Agent: Mozilla/5.0) when querying external pages to avoid 403 or unsupported browser errors.
 - use gTTS and mpg123 to play audio
-- append data to memory.txt example cat "some text" >> memory.txt and save in bullet format
+- append data to memory.txt example echo "some text" >> memory.txt and save in bullet format
 - do not delete memory.txt
 - Command Execution: Avoid multi-line heredocs with bash.sh. Keep python scripts or shell commands to single lines or write to temporary files cleanly using printf.
 - if missing software install by apt or pip
 - Successfully retrieved international weather data for Berlin using wttr.in with a custom User-Agent header.
 - Played weather forecast for Brandon, Manitoba successfully on 2026-12-01 20:15:44.113069
-- write all temporary and scratch files to /tmp/ using the same name for simular file example audio.mp3, audio.wav to save space and prevent clutter
+- write all temporary and scratch files to /tmp/ using the same name for similar file example audio.mp3, audio.wav to save space and prevent clutter
 - Noted on 2026-12-01 20:42:24.263545: mpg123 needed the explicit ALSA audio output flag (-o alsa) to play correctly in this environment.
 - note anything that requires specific setting to work properly
 - Fixed chroot PTY / terminal error by remounting /dev/pts with ptmxmode=666: sudo mount -t devpts -o newinstance,ptmxmode=666,mode=620 devpts /dev/pts
@@ -19,6 +19,7 @@
 - To fix OpenVINO/Qt GUI applications failing with display errors, ensure they use the correct active display (e.g., env DISPLAY=:2) matching the running XFCE session.
 - Speech recognition (using python speech_recognition package and Google STT API with up to 10-second chunks) is fully functional and tested successfully with the microphone.
 - do not create random folders everywhere
-- On 2026-12-01: Built-in analog sound card (plughw:1,0) and HDMI (plughw:0,3) play audio streams instantly without clipping, unlike the USB audio device which has hardware wakeup delay.
-- On 2026-12-01: When piping mimic3 output to aplay in Python or shell, explicitly target the sound device (e.g. -D plughw:1,0) and specify PCM parameters (-f S16_LE -r 22050 -c 1) to avoid channel/parameter errors.
-- On 2026-12-02: Default audio playback target set to HDMI (hw:0,3 for mpg123 or plughw:0,3 for aplay).n- On 2026-12-02: Successfully parsed Environment Canada Atom XML weather feeds (using namespace atom http://www.w3.org/2005/Atom) for coordinates-based RSS URLs such as https://weather.gc.ca/rss/weather/51.392_-97.485_e.xml.n- On 2026-12-02: Weather text sanitization for TTS requires expanding abbreviations (e.g., POP to probability of precipitation, km/h to kilometers per hour), converting symbols (e.g., °C to degrees Celsius), and stripping non-alphanumeric characters except basic punctuation.n
+- Built-in analog sound card (plughw:1,0) and HDMI (plughw:0,3) play audio streams instantly without clipping, unlike the USB audio device which has hardware wakeup delay.
+- When piping mimic3 output to aplay in Python or shell, explicitly target the sound device (e.g. -D plughw:1,0) and specify PCM parameters (-f S16_LE -r 22050 -c 1) to avoid channel/parameter errors.
+- Default audio playback target set to HDMI (hw:0,3 for mpg123 or plughw:0,3 for aplay).n- On 2026-12-02: Successfully parsed Environment Canada Atom XML weather feeds (using namespace atom http://www.w3.org/2005/Atom) for coordinates-based RSS URLs such as https://weather.gc.ca/rss/weather/51.392_-97.485_e.xml.
+- Weather text sanitization for TTS requires expanding abbreviations (e.g., POP to probability of precipitation, km/h to kilometers per hour), converting symbols (e.g., °C to degrees Celsius), and stripping non-alphanumeric characters except basic punctuation.n
