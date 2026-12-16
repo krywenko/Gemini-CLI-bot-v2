@@ -4,6 +4,8 @@ a  command line program that act that interacts with Gemini AI similar to Gemini
   but with extra argument call --online and --offline which are callable from within the CLI /online or /offline  the default port for llma is set to 8080  but you can change it to other in the config.ini you can use  very small models  2billion parameters ones it just a little harder to train as they are not "smart"
   
   example: ./llama serve -hf LiquidAI/LFM3-Omni-2B-GGUF --host 0.0.0.0 --port 8080
+  
+ when testing different models be sure to kill the terminal  you ran the previous model in.  as it will poison  the results of the new model. say you use a model that absolutely refuses to work with you due to their built in restrictions.  that info is held in the terminal memory will poison other models after that  that will prevent them  from doing the same even though they do not have the same restriction.
 
 simply  run make to compile in linux
 
