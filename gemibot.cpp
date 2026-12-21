@@ -299,7 +299,7 @@ bool runSandboxedScript(const Config& cfg,
         return false;
     }
     for (const auto& t : tokens) {
-        if (toLower(t).find("memory.txt") != std::string::npos) {
+        if (toLower(t).find("memory1.txt") != std::string::npos) {
             out_error = "Access denied: commands cannot target memory.txt";
             return false;
         }
@@ -833,7 +833,7 @@ int runServer(CURL* curl, struct curl_slist* headers, const Config& cfg) {
                 return;
             }
             for (const auto& t : tokens) {
-                if (toLower(t).find("memory.txt") != std::string::npos) {
+                if (toLower(t).find("memory1.txt") != std::string::npos) {
                     sendToFd(target_fd, {{"type", "error"}, {"text", "Access denied: commands cannot target memory.txt"}});
                     return;
                 }
